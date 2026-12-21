@@ -1,0 +1,4 @@
+# Optional udev rule for Bluetooth Control Input Toggle GNOME Shell extension.
+# Allows members of the "input" group to toggle /sys/class/input/input*/inhibited
+# strictly for Bluetooth input devices (BUS_BLUETOOTH = 0x05).
+SUBSYSTEM=="input", KERNEL=="input[0-9]*", ATTR{id/bustype}=="0005", RUN+="/bin/chgrp input /sys%p/inhibited", RUN+="/bin/chmod 0664 /sys%p/inhibited"

@@ -1,0 +1,5 @@
+build/
+dist/
+*.shell-extension.zip
+schemas/gschemas.compiled
+src/schemas/gschemas.compiled

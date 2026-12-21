@@ -1,0 +1,8 @@
+.bt-input-placeholder {
+    font-style: italic;
+    color: rgba(255, 255, 255, 0.6);
+}
+
+.bt-input-indicator-blocked {
+    color: #f6d32d;
+}

@@ -1,0 +1,61 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<schemalist>
+  <enum id="org.gnome.shell.extensions.bt-input-toggle.IndicatorMode">
+    <value nick="when-blocked" value="0"/>
+    <value nick="always" value="1"/>
+    <value nick="never" value="2"/>
+  </enum>
+
+  <schema id="org.gnome.shell.extensions.bt-input-toggle"
+          path="/org/gnome/shell/extensions/bt-input-toggle/">
+
+    <key name="global-controls-enabled" type="b">
+      <default>true</default>
+      <summary>Enable Bluetooth control inputs globally</summary>
+      <description>When disabled, control inputs from all connected Bluetooth devices are blocked.</description>
+    </key>
+
+    <key name="blocked-devices" type="as">
+      <default>[]</default>
+      <summary>Blocked Bluetooth devices</summary>
+      <description>List of Bluetooth device identifiers (MAC addresses or normalized names) whose control inputs are blocked.</description>
+    </key>
+
+    <key name="blocked-device-labels" type="a{ss}">
+      <default>{}</default>
+      <summary>Human-readable labels for remembered blocked devices</summary>
+      <description>Map from Bluetooth device identifier to last known display name for display in preferences.</description>
+    </key>
+
+    <key name="indicator-mode" enum="org.gnome.shell.extensions.bt-input-toggle.IndicatorMode">
+      <default>'when-blocked'</default>
+      <summary>Top bar indicator visibility</summary>
+      <description>Controls when the status indicator icon is shown in the top panel.</description>
+    </key>
+
+    <key name="show-osd" type="b">
+      <default>true</default>
+      <summary>Show OSD notification when toggled</summary>
+      <description>Displays a brief on-screen notification when Bluetooth control inputs are toggled.</description>
+    </key>
+
+    <key name="kernel-inhibit-enabled" type="b">
+      <default>false</default>
+      <summary>Enable kernel-level full input inhibit</summary>
+      <description>When enabled and permitted by udev rules, writes to /sys/class/input/input*/inhibited to block all raw HID and AVRCP events at the kernel level.</description>
+    </key>
+
+    <key name="toggle-shortcut" type="as">
+      <default>['&lt;Super&gt;&lt;Alt&gt;b']</default>
+      <summary>Global keyboard shortcut to toggle Bluetooth control inputs</summary>
+      <description>Keybinding to toggle global Bluetooth control input blocking on or off.</description>
+    </key>
+
+    <key name="debug-logging" type="b">
+      <default>false</default>
+      <summary>Enable verbose debug logging</summary>
+      <description>Logs Bluetooth input device matching and blocked events to the GNOME Shell journal.</description>
+    </key>
+
+  </schema>
+</schemalist>

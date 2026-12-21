@@ -1,0 +1,15 @@
+{
+  "uuid": "bt-input-toggle@izafor.github.io",
+  "name": "Bluetooth Control Input Toggle",
+  "description": "Toggle control inputs (media keys, AVRCP headset buttons, and optional full HID input inhibit) from connected Bluetooth devices via Quick Settings or a keyboard shortcut.\n\n* One-click Quick Settings toggle to block or allow all Bluetooth control inputs\n* Per-device switches in the Quick Settings submenu\n* Configurable top bar indicator and OSD feedback\n* Optional kernel-level full HID inhibit mode in Preferences",
+  "shell-version": [
+    "46",
+    "47",
+    "48",
+    "49",
+    "50"
+  ],
+  "url": "https://github.com/iZafor/bt-input-toggle",
+  "settings-schema": "org.gnome.shell.extensions.bt-input-toggle",
+  "gettext-domain": "bt-input-toggle"
+}
