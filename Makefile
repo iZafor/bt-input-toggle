@@ -6,7 +6,7 @@ DIST_DIR := dist
 INSTALL_DIR := $(HOME)/.local/share/gnome-shell/extensions/$(UUID)
 BUNDLE := $(DIST_DIR)/$(UUID).shell-extension.zip
 
-.PHONY: all build pack install uninstall enable disable test check-ego clean
+.PHONY: all build pack install uninstall enable disable test lint check-ego clean
 
 all: pack
 
@@ -52,7 +52,13 @@ test: build pack
 			node --input-type=module --check < "$$f" || exit 1; \
 		done; \
 	fi
+	@if command -v shexli >/dev/null 2>&1; then \
+		shexli $(BUNDLE); \
+	fi
 	@echo "All tests and publish-readiness checks passed."
+
+lint: pack
+	@shexli $(BUNDLE)
 
 check-ego: pack
 	@gjs -m tests/check_publish_ready.js

@@ -84,6 +84,7 @@ for (const file of allRuntimeFiles) {
     check(!/\bGLib\.source_remove\s*\(/.test(content), `${file} uses GLib.Source.remove()`);
     check(!/\bGtk\.ShortcutLabel\b/.test(content), `${file} does not use deprecated Gtk.ShortcutLabel`);
     check(!/gi:\/\/GUdev/.test(content), `${file} has no optional GUdev typelib dependency`);
+    check(!/\bGLib\.file_get_contents\s*\(/.test(content), `${file} avoids synchronous GLib.file_get_contents()`);
 }
 
 for (const file of shellFiles) {

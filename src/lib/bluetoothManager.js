@@ -13,21 +13,23 @@ import {
     normalizeMac,
 } from './deviceMatcher.js';
 
+Gio._promisify(Gio.File.prototype, 'load_contents_async', 'load_contents_finish');
+Gio._promisify(Gio.File.prototype, 'query_info_async', 'query_info_finish');
+
 const TEXT_DECODER = new TextDecoder('utf-8');
 
 /**
- * Read a small single-line sysfs attribute file if it exists.
+ * Asynchronously read a small single-line sysfs attribute file if present.
  *
  * @param {string} path
- * @returns {string|null}
+ * @param {Gio.Cancellable} cancellable
+ * @returns {Promise<string|null>}
  */
-function readSysfsText(path) {
-    if (!GLib.file_test(path, GLib.FileTest.EXISTS))
-        return null;
-
+async function readSysfsTextAsync(path, cancellable) {
     try {
-        const [ok, bytes] = GLib.file_get_contents(path);
-        if (!ok || !bytes)
+        const file = Gio.File.new_for_path(path);
+        const [bytes] = await file.load_contents_async(cancellable);
+        if (!bytes)
             return null;
         const text = TEXT_DECODER.decode(bytes).trim();
         return text.length > 0 ? text : null;
@@ -37,13 +39,37 @@ function readSysfsText(path) {
 }
 
 /**
- * Resolve sysfs input metadata for a /dev/input/eventN device node without
- * requiring any optional third-party GIR typelibs.
+ * Asynchronously check whether a sysfs path exists.
+ *
+ * @param {string} path
+ * @param {Gio.Cancellable} cancellable
+ * @returns {Promise<boolean>}
+ */
+async function pathExistsAsync(path, cancellable) {
+    try {
+        const file = Gio.File.new_for_path(path);
+        await file.query_info_async(
+            Gio.FILE_ATTRIBUTE_STANDARD_TYPE,
+            Gio.FileQueryInfoFlags.NONE,
+            GLib.PRIORITY_DEFAULT,
+            cancellable
+        );
+        return true;
+    } catch {
+        return false;
+    }
+}
+
+/**
+ * Asynchronously resolve sysfs input metadata for a /dev/input/eventN device
+ * node without blocking the GNOME Shell main loop or requiring optional GIR
+ * typelibs.
  *
  * @param {string|null} deviceNode
- * @returns {{busType: number, udevBus: string|null, udevBluetoothParent: boolean, udevUniq: string|null, inhibitPath: string|null}}
+ * @param {Gio.Cancellable} cancellable
+ * @returns {Promise<{busType: number, udevBus: string|null, udevBluetoothParent: boolean, udevUniq: string|null, inhibitPath: string|null}>}
  */
-export function inspectSysfsInputNode(deviceNode) {
+export async function inspectSysfsInputNodeAsync(deviceNode, cancellable) {
     const result = {
         busType: 0,
         udevBus: null,
@@ -60,18 +86,17 @@ export function inspectSysfsInputNode(deviceNode) {
         return result;
 
     const eventSysfs = `/sys/class/input/${match[1]}/device`;
-    if (!GLib.file_test(eventSysfs, GLib.FileTest.IS_DIR))
-        return result;
 
     // Resolve canonical sysfs device path to inspect subsystem ancestry and
     // find the real /sys/.../inputN/inhibited attribute path.
     let realDevicePath = eventSysfs;
     try {
         const file = Gio.File.new_for_path(eventSysfs);
-        const info = file.query_info(
+        const info = await file.query_info_async(
             Gio.FILE_ATTRIBUTE_STANDARD_SYMLINK_TARGET,
             Gio.FileQueryInfoFlags.NONE,
-            null
+            GLib.PRIORITY_DEFAULT,
+            cancellable
         );
         const target = info.get_symlink_target();
         if (target) {
@@ -79,13 +104,22 @@ export function inspectSysfsInputNode(deviceNode) {
             realDevicePath = GLib.canonicalize_filename(target, parentDir);
         }
     } catch {
-        realDevicePath = eventSysfs;
+        return result;
     }
+
+    if (cancellable?.is_cancelled())
+        return result;
 
     if (/\/bluetooth\//i.test(realDevicePath))
         result.udevBluetoothParent = true;
 
-    const sysfsBus = readSysfsText(`${eventSysfs}/id/bustype`);
+    const inhibitCandidate = `${realDevicePath}/inhibited`;
+    const [sysfsBus, uniq, hasInhibit] = await Promise.all([
+        readSysfsTextAsync(`${eventSysfs}/id/bustype`, cancellable),
+        readSysfsTextAsync(`${eventSysfs}/uniq`, cancellable),
+        pathExistsAsync(inhibitCandidate, cancellable),
+    ]);
+
     if (sysfsBus) {
         const parsed = parseInt(sysfsBus, 16);
         if (!Number.isNaN(parsed))
@@ -95,12 +129,10 @@ export function inspectSysfsInputNode(deviceNode) {
     if (result.busType === BUS_BLUETOOTH)
         result.udevBus = 'bluetooth';
 
-    const uniq = readSysfsText(`${eventSysfs}/uniq`);
     if (uniq)
         result.udevUniq = uniq;
 
-    const inhibitCandidate = `${realDevicePath}/inhibited`;
-    if (GLib.file_test(inhibitCandidate, GLib.FileTest.EXISTS))
+    if (hasInhibit)
         result.inhibitPath = inhibitCandidate;
 
     return result;
@@ -121,9 +153,11 @@ export const BluetoothDeviceManager = GObject.registerClass({
 
         this._client = new GnomeBluetooth.Client();
         this._seat = global.stage.context.get_backend().get_default_seat();
+        this._cancellable = new Gio.Cancellable();
 
         this._deviceSignals = new Map();
-        this._inputInfoCache = new Map();
+        this._sysfsCache = new Map();
+        this._pendingSysfsNodes = new Set();
         this._emitIdleId = 0;
 
         this._clientSignals = [
@@ -147,14 +181,16 @@ export const BluetoothDeviceManager = GObject.registerClass({
 
         this._seatSignals = [
             this._seat.connect('device-added', () => {
-                this._inputInfoCache.clear();
+                this._refreshSysfsCache();
                 this._scheduleChanged();
             }),
             this._seat.connect('device-removed', () => {
-                this._inputInfoCache.clear();
+                this._refreshSysfsCache();
                 this._scheduleChanged();
             }),
         ];
+
+        this._refreshSysfsCache();
     }
 
     _attachAllBluetoothDevices() {
@@ -195,7 +231,6 @@ export const BluetoothDeviceManager = GObject.registerClass({
     }
 
     _scheduleChanged() {
-        this._inputInfoCache.clear();
         if (this._emitIdleId !== 0)
             return;
 
@@ -206,9 +241,57 @@ export const BluetoothDeviceManager = GObject.registerClass({
         });
     }
 
+    _refreshSysfsCache() {
+        if (!this._seat || !this._cancellable || this._cancellable.is_cancelled())
+            return;
+
+        let devices = [];
+        try {
+            devices = this._seat.list_devices();
+        } catch {
+            return;
+        }
+
+        const activeNodes = new Set();
+        for (const dev of devices) {
+            const node = dev.get_device_node?.();
+            if (node) {
+                activeNodes.add(node);
+                this._ensureSysfsLoaded(node);
+            }
+        }
+
+        for (const node of Array.from(this._sysfsCache.keys())) {
+            if (!activeNodes.has(node))
+                this._sysfsCache.delete(node);
+        }
+    }
+
+    _ensureSysfsLoaded(node) {
+        if (!node || this._sysfsCache.has(node) || this._pendingSysfsNodes.has(node))
+            return;
+
+        const cancellable = this._cancellable;
+        if (!cancellable || cancellable.is_cancelled())
+            return;
+
+        this._pendingSysfsNodes.add(node);
+        inspectSysfsInputNodeAsync(node, cancellable)
+            .then(sysfs => {
+                this._pendingSysfsNodes.delete(node);
+                if (!this._cancellable || this._cancellable.is_cancelled())
+                    return;
+                this._sysfsCache.set(node, sysfs);
+                this._scheduleChanged();
+            })
+            .catch(() => {
+                this._pendingSysfsNodes.delete(node);
+            });
+    }
+
     /**
-     * Inspect a Clutter.InputDevice and enrich it with sysfs metadata
-     * (cached until the next seat/Bluetooth topology change).
+     * Inspect a Clutter.InputDevice and combine it with cached async sysfs
+     * metadata (never performing synchronous disk/sysfs reads on the event path).
      *
      * @param {object} clutterDevice
      * @returns {object|null}
@@ -226,23 +309,19 @@ export const BluetoothDeviceManager = GObject.registerClass({
             busType = 0;
         }
 
-        const cacheKey = node ?? `name:${name}:${busType}`;
-        if (this._inputInfoCache.has(cacheKey))
-            return this._inputInfoCache.get(cacheKey);
+        if (node)
+            this._ensureSysfsLoaded(node);
 
-        const sysfs = inspectSysfsInputNode(node);
-        const info = {
+        const sysfs = node ? this._sysfsCache.get(node) : null;
+        return {
             name,
-            busType: busType !== 0 ? busType : sysfs.busType,
+            busType: busType !== 0 ? busType : (sysfs?.busType ?? 0),
             deviceNode: node,
-            udevBus: sysfs.udevBus,
-            udevBluetoothParent: sysfs.udevBluetoothParent,
-            udevUniq: sysfs.udevUniq,
-            inhibitPath: sysfs.inhibitPath,
+            udevBus: sysfs?.udevBus ?? null,
+            udevBluetoothParent: sysfs?.udevBluetoothParent ?? false,
+            udevUniq: sysfs?.udevUniq ?? null,
+            inhibitPath: sysfs?.inhibitPath ?? null,
         };
-
-        this._inputInfoCache.set(cacheKey, info);
-        return info;
     }
 
     /**
@@ -366,6 +445,9 @@ export const BluetoothDeviceManager = GObject.registerClass({
     }
 
     destroy() {
+        this._cancellable?.cancel();
+        this._cancellable = null;
+
         if (this._emitIdleId !== 0) {
             GLib.Source.remove(this._emitIdleId);
             this._emitIdleId = 0;
@@ -380,7 +462,8 @@ export const BluetoothDeviceManager = GObject.registerClass({
         this._seatSignals = [];
 
         this._clearDeviceSignals();
-        this._inputInfoCache.clear();
+        this._sysfsCache.clear();
+        this._pendingSysfsNodes.clear();
         this._client = null;
         this._seat = null;
     }

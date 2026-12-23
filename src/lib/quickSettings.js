@@ -185,6 +185,18 @@ class BtControlQuickToggle extends QuickMenuToggle {
             this._btChangedId = 0;
         }
 
+        this._deviceSection?.destroy();
+        this._deviceSection = null;
+
+        this._placeholderItem?.destroy();
+        this._placeholderItem = null;
+
+        this._blockAllItem?.destroy();
+        this._blockAllItem = null;
+
+        this._prefsItem?.destroy();
+        this._prefsItem = null;
+
         this._extension = null;
         this._settings = null;
         this._btManager = null;
